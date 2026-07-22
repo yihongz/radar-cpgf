@@ -68,6 +68,29 @@ def add_features(df):
     return df
 
 
+def features_para_novos(novos, base):
+    """Aplica a um lote novo as mesmas features do treino, usando a base como histórico."""
+    df = novos.copy()
+    df["DATA TRANSAÇÃO"] = pd.to_datetime(df["DATA TRANSAÇÃO"], dayfirst=True, errors="coerce")
+    df["VALOR TRANSAÇÃO"] = pd.to_numeric(df["VALOR TRANSAÇÃO"], errors="coerce")
+    df["valor"] = df["VALOR TRANSAÇÃO"]
+    df["log_valor"] = np.log1p(df["valor"])
+    df["dia_semana"] = df["DATA TRANSAÇÃO"].dt.dayofweek
+    df["fim_de_semana"] = (df["dia_semana"] >= 5).astype("int64")
+    df["dia_do_mes"] = df["DATA TRANSAÇÃO"].dt.day
+    df["is_saque"] = df["TRANSAÇÃO"].str.contains("SAQUE", case=False, na=False).astype("int64")
+
+    hist_portador = base.groupby("NOME PORTADOR")["valor"].agg(["size", "mean"])
+    df["n_trans_portador"] = df["NOME PORTADOR"].map(hist_portador["size"]).fillna(1)
+    df["valor_medio_portador"] = df["NOME PORTADOR"].map(hist_portador["mean"]).fillna(df["valor"])
+
+    hist_orgao = base.groupby("NOME ÓRGÃO")["valor"].agg(["size", "mean"])
+    df["n_trans_orgao"] = df["NOME ÓRGÃO"].map(hist_orgao["size"]).fillna(1)
+    media_orgao = df["NOME ÓRGÃO"].map(hist_orgao["mean"]).fillna(base["valor"].mean())
+    df["valor_vs_media_orgao"] = df["valor"] / media_orgao
+    return df
+
+
 def build_dataset(raw_dir):
     """Pipeline bruto -> limpo -> features. Retorna (df, resumo das etapas)."""
     df = clean_types(load_raw(raw_dir))

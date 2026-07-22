@@ -38,7 +38,7 @@ na ordem: `01_eda`, `02_modelagem`, `03_interpretabilidade`.
 ## Estrutura
 
 ```
-app/            painel Streamlit (3 visões: panorama, fila de auditoria, modelo)
+app/            painel Streamlit (panorama, fila de auditoria, modelo e caso novo)
 data/sample/    amostra pontuada usada pelo painel
 models/         modelo final treinado e metadados
 notebooks/      EDA, experimentos e explicabilidade SHAP

@@ -19,7 +19,8 @@ RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ))
 
 from src.explain import criar_explicador, explicar
-from src.modeling import MODEL_FEATURES, first_digit_dist
+from src.modeling import MODEL_FEATURES, anomaly_score, first_digit_dist, make_model_matrix
+from src.preprocess import features_para_novos
 
 AZUL = "#3a76c4"
 VERMELHO = "#d1493f"
@@ -40,6 +41,34 @@ def moeda_compacta(v):
     if v >= 1e6:
         return f"R$ {v/1e6:.1f} mi".replace(".", ",")
     return moeda(v)
+
+
+def frases_do_alerta(linha, valores_shap, n=3):
+    """Traduz as maiores contribuições SHAP em frases sobre a transação."""
+    frases = []
+    for i in np.argsort(-valores_shap)[:n]:
+        if valores_shap[i] <= 0:
+            continue
+        f = MODEL_FEATURES[i]
+        if f == "is_saque" and linha["is_saque"] == 1:
+            frases.append("é **saque em dinheiro**, modalidade com menor rastreabilidade")
+        elif f == "log_valor":
+            frases.append(f"valor de **{moeda(linha['valor'])}**, alto para o padrão geral")
+        elif f == "fim_de_semana" and linha["fim_de_semana"] == 1:
+            frases.append("caiu em **fim de semana**")
+        elif f == "dia_semana":
+            frases.append(f"realizada numa **{DIAS[int(linha['dia_semana'])]}**")
+        elif f == "dia_do_mes":
+            frases.append(f"realizada no **dia {int(linha['dia_do_mes'])}** do mês")
+        elif f == "log_n_trans_portador":
+            frases.append(f"portador com **{int(linha['n_trans_portador'])} compras** no período")
+        elif f == "log_valor_medio_portador":
+            frases.append(f"ticket médio do portador de **{moeda(linha['valor_medio_portador'])}**")
+        elif f == "log_n_trans_orgao":
+            frases.append(f"órgão com **{int(linha['n_trans_orgao'])} compras** no período")
+        elif f == "log_valor_vs_media_orgao":
+            frases.append(f"valor **{linha['valor_vs_media_orgao']:.1f}× a média** do próprio órgão")
+    return frases
 
 
 @st.cache_data(show_spinner="Carregando transações...")
@@ -107,7 +136,8 @@ with st.sidebar:
         )
     st.caption("Paulo Almeida · Projeto Integrado (Ciência de Dados)")
 
-tab1, tab2, tab3 = st.tabs(["Panorama", "Fila de auditoria", "Como o modelo decide"])
+tab1, tab2, tab3, tab4 = st.tabs(
+    ["Panorama", "Fila de auditoria", "Como o modelo decide", "Analisar caso novo"])
 
 # ---------------------------------------------------------------- panorama
 with tab1:
@@ -203,31 +233,7 @@ with tab2:
     fig.set_size_inches(9, 4.2)
     st.pyplot(fig, clear_figure=True, use_container_width=False)
 
-    vals = exp.values[0]
-    ordem = np.argsort(-vals)[:3]
-    frases = []
-    for i in ordem:
-        if vals[i] <= 0:
-            continue
-        f = MODEL_FEATURES[i]
-        if f == "is_saque" and linha["is_saque"] == 1:
-            frases.append("é **saque em dinheiro**, modalidade com menor rastreabilidade")
-        elif f == "log_valor":
-            frases.append(f"valor de **{moeda(linha['valor'])}**, alto para o padrão geral")
-        elif f == "fim_de_semana" and linha["fim_de_semana"] == 1:
-            frases.append("caiu em **fim de semana**")
-        elif f == "dia_semana":
-            frases.append(f"realizada numa **{DIAS[int(linha['dia_semana'])]}**")
-        elif f == "dia_do_mes":
-            frases.append(f"realizada no **dia {int(linha['dia_do_mes'])}** do mês")
-        elif f == "log_n_trans_portador":
-            frases.append(f"portador com **{int(linha['n_trans_portador'])} compras** no período")
-        elif f == "log_valor_medio_portador":
-            frases.append(f"ticket médio do portador de **{moeda(linha['valor_medio_portador'])}**")
-        elif f == "log_n_trans_orgao":
-            frases.append(f"órgão com **{int(linha['n_trans_orgao'])} compras** no período")
-        elif f == "log_valor_vs_media_orgao":
-            frases.append(f"valor **{linha['valor_vs_media_orgao']:.1f}× a média** do próprio órgão")
+    frases = frases_do_alerta(linha, exp.values[0])
     if frases:
         st.markdown("**O que puxou o alerta:** " + "; ".join(frases) + ".")
     st.caption("Barras vermelhas empurram a transação para 'mais atípica'; azuis, para 'mais comum'.")
@@ -290,3 +296,83 @@ with tab3:
             f"{meta['teste_precision_05']:.3f}), AUC proxy = {meta['teste_auc_proxy']:.3f} e Lei de Benford.\n"
             "- **Código:** `src/` deste repositório; experimentos em `experiments_log.md`."
         )
+
+# ---------------------------------------------------------------- caso novo
+with tab4:
+    st.markdown(
+        "**Suba um arquivo com transações novas e receba o score na hora.** "
+        "O pipeline aplica as mesmas transformações do treino (funções de `src/`), "
+        "usando a base histórica para as variáveis de comportamento."
+    )
+    modelo_csv = (
+        "DATA TRANSAÇÃO;NOME ÓRGÃO;NOME PORTADOR;NOME FAVORECIDO;TRANSAÇÃO;VALOR TRANSAÇÃO\n"
+        "15/12/2025;Ministério da Saúde;FULANO DE TAL;POSTO XYZ LTDA;COMPRA A/V - R$ - APRES;7850,00\n"
+        "14/12/2025;Ministério da Saúde;FULANO DE TAL;SAQUE;SAQUE CASH/ATM BB;950,00\n"
+    )
+    st.download_button("Baixar modelo de arquivo (CSV)", modelo_csv.encode("utf-8"),
+                       file_name="modelo_caso_novo.csv", mime="text/csv")
+
+    arquivo = st.file_uploader("CSV separado por ponto e vírgula, colunas do modelo acima", type="csv")
+    if arquivo is not None:
+        try:
+            novos = pd.read_csv(arquivo, sep=";", decimal=",")
+            if novos.shape[1] < 2:
+                arquivo.seek(0)
+                novos = pd.read_csv(arquivo, sep=",", decimal=".")
+        except Exception as erro:
+            st.error(f"Não consegui ler o arquivo: {erro}")
+            novos = None
+
+        obrigatorias = {"DATA TRANSAÇÃO", "NOME ÓRGÃO", "NOME PORTADOR", "TRANSAÇÃO", "VALOR TRANSAÇÃO"}
+        if novos is not None and not obrigatorias.issubset(novos.columns):
+            st.error("Faltam colunas: " + ", ".join(sorted(obrigatorias - set(novos.columns))))
+            novos = None
+
+        if novos is not None:
+            casos = features_para_novos(novos, df)
+            casos = casos.dropna(subset=["valor", "DATA TRANSAÇÃO"])
+            if len(casos) == 0:
+                st.error("Nenhuma linha válida após a leitura. Confira datas e valores.")
+            else:
+                casos["score"] = anomaly_score(pipe, make_model_matrix(casos))
+                casos["percentil"] = casos["score"].map(
+                    lambda s: (df["score"] < s).mean() * 100)
+                casos = casos.sort_values("score", ascending=False).reset_index(drop=True)
+
+                resumo = casos[["DATA TRANSAÇÃO", "NOME ÓRGÃO", "NOME PORTADOR",
+                                "TRANSAÇÃO", "valor", "percentil"]].copy()
+                resumo["valor"] = resumo["valor"].map(moeda)
+                resumo["percentil"] = resumo["percentil"].map(lambda p: f"{p:.1f}")
+                resumo.columns = ["data", "órgão", "portador", "tipo", "valor",
+                                  "percentil de atipicidade"]
+                st.dataframe(resumo, hide_index=True)
+
+                idx = 0
+                if len(casos) > 1:
+                    idx = st.selectbox(
+                        "Detalhar linha",
+                        options=range(len(casos)),
+                        format_func=lambda i: f"{i+1}ª · {moeda(casos.iloc[i]['valor'])} · {casos.iloc[i]['NOME ÓRGÃO']}",
+                    )
+                caso_novo = casos.iloc[[idx]]
+                linha_nova = casos.iloc[idx]
+
+                c1, c2, c3 = st.columns(3)
+                c1.metric("Valor", moeda(linha_nova["valor"]))
+                c2.metric("Percentil de atipicidade", f"{linha_nova['percentil']:.1f} de 100")
+                acima = linha_nova["percentil"] >= 99.5
+                c3.metric("Entraria na fila de 0,5%?", "sim" if acima else "não")
+
+                exp_novo = explicar(pipe, explicador, caso_novo)
+                shap.plots.waterfall(exp_novo[0], max_display=9, show=False)
+                fig = plt.gcf()
+                fig.set_size_inches(9, 4.2)
+                st.pyplot(fig, clear_figure=True, use_container_width=False)
+
+                frases_novo = frases_do_alerta(linha_nova, exp_novo.values[0])
+                if frases_novo:
+                    st.markdown("**O que pesou:** " + "; ".join(frases_novo) + ".")
+                st.caption(
+                    "Portador ou órgão ausentes do histórico entram com valores neutros; "
+                    "o score deles tende a ser menos confiável."
+                )
