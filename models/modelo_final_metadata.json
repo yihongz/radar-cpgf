@@ -1,0 +1,15 @@
+{
+  "criado_em": "2026-07-21T21:10:22",
+  "modelo": "isolation_forest",
+  "params": {
+    "n_estimators": 100,
+    "max_samples": 256
+  },
+  "corte_temporal": "2025-08-01",
+  "k_rate": 0.005,
+  "seed": 42,
+  "cv_precision_media": 0.941,
+  "cv_precision_std": 0.031,
+  "teste_precision_05": 0.945,
+  "teste_auc_proxy": 0.809
+}
