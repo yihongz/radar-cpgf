@@ -6,10 +6,12 @@ from .modeling import make_model_matrix
 
 ROTULOS = {
     "log_valor": "Valor da compra (log)",
-    "dia_semana": "Dia da semana",
-    "fim_de_semana": "Compra em fim de semana",
     "dia_do_mes": "Dia do mês",
     "is_saque": "Saque em dinheiro",
+    "n_par_dia": "Compras no mesmo fornecedor no dia",
+    "log_soma_par_dia": "Soma gasta nesse fornecedor no dia (log)",
+    "dias_desde_ultima_par": "Dias desde a compra anterior no fornecedor",
+    "n_portador_dia": "Compras do portador no dia",
     "log_n_trans_portador": "Nº de compras do portador (log)",
     "log_valor_medio_portador": "Ticket médio do portador (log)",
     "log_n_trans_orgao": "Volume de compras do órgão (log)",

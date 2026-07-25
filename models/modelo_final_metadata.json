@@ -1,15 +1,80 @@
 {
-  "criado_em": "2026-07-21T21:10:22",
+  "criado_em": "2026-07-25T18:36:11",
   "modelo": "isolation_forest",
   "params": {
-    "n_estimators": 100,
+    "n_estimators": 300,
     "max_samples": 256
   },
+  "features": [
+    "log_valor",
+    "dia_do_mes",
+    "is_saque",
+    "n_par_dia",
+    "log_soma_par_dia",
+    "dias_desde_ultima_par",
+    "n_portador_dia",
+    "log_n_trans_portador",
+    "log_valor_medio_portador",
+    "log_n_trans_orgao",
+    "log_valor_vs_media_orgao"
+  ],
   "corte_temporal": "2025-08-01",
   "k_rate": 0.005,
   "seed": 42,
-  "cv_precision_media": 0.941,
-  "cv_precision_std": 0.031,
-  "teste_precision_05": 0.945,
-  "teste_auc_proxy": 0.809
+  "p95_saque": 1000.0,
+  "cv_precision_media": 0.108,
+  "cv_precision_std": 0.019,
+  "teste_precision_independente": 0.137,
+  "teste_acaso_independente": 0.047,
+  "teste_lift_independente": 2.9,
+  "teste_auc_independente": 0.552,
+  "teste_precision_in_sample": 0.612,
+  "teste_sem_regra": 0.341,
+  "pct_valor_topo": 5.8,
+  "benford_mad_topo": 0.0139,
+  "benford_mad_base": 0.004,
+  "decomposicao": [
+    {
+      "regra": "valor no teto de dispensa",
+      "grupo": "independente",
+      "precisao_topo": 0.043,
+      "prevalencia": 0.0007,
+      "lift": 62.8
+    },
+    {
+      "regra": "fim de semana",
+      "grupo": "independente",
+      "precisao_topo": 0.098,
+      "prevalencia": 0.0464,
+      "lift": 2.1
+    },
+    {
+      "regra": "feriado nacional",
+      "grupo": "independente",
+      "precisao_topo": 0.004,
+      "prevalencia": 0.0042,
+      "lift": 0.9
+    },
+    {
+      "regra": "compras repetidas no dia",
+      "grupo": "in-sample",
+      "precisao_topo": 0.541,
+      "prevalencia": 0.051,
+      "lift": 10.6
+    },
+    {
+      "regra": "saque alto",
+      "grupo": "in-sample",
+      "precisao_topo": 0.035,
+      "prevalencia": 0.0211,
+      "lift": 1.7
+    },
+    {
+      "regra": "fracionamento acima do teto",
+      "grupo": "in-sample",
+      "precisao_topo": 0.373,
+      "prevalencia": 0.0053,
+      "lift": 70.3
+    }
+  ]
 }
