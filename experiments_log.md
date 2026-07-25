@@ -1,34 +1,52 @@
 # Registro de experimentos
 
-Métrica: Precision@top-0,5% contra as **regras independentes** (valor no teto de dispensa, fim de semana, feriado), que o modelo não consegue derivar das features. Validação por 5 repetições de holdout 80/20 dentro do treino. Split temporal com corte em 2025-08-01 (treino 168.480, teste 50.915). O teste foi usado uma única vez, no modelo final. Seed 42.
+Validação por 5 repetições de holdout dentro do treino, com divisão por dia para não quebrar grupos de compras. Split por data de publicação da fatura: treino até o extrato 202507, teste depois, encerrado em out/2025. Piso de materialidade de R$ 200. Seed 42.
 
-| Run | Modelo | Parâmetros | P@0,5% indep. (média ± dp) | Teste | Decisão |
-|---|---|---|---|---|---|
-| run0 | baseline_zscore | `{}` | 0.089 ± 0.012 | . | piso de comparação |
-| run1 | isolation_forest | `{"n_estimators": 100, "max_samples": 256}` | 0.093 ± 0.021 | . | escolhido: melhor média e custo baixo |
-| run2 | isolation_forest | `{"n_estimators": 300, "max_samples": 256}` | 0.108 ± 0.019 | **0.137** | mais árvores, sem ganho |
-| run3 | isolation_forest | `{"n_estimators": 100, "max_samples": 2048}` | 0.097 ± 0.016 | . | amostra maior por árvore piora a separação |
-| run4 | isolation_forest | `{"n_estimators": 300, "max_samples": 2048}` | 0.099 ± 0.013 | . | mesmo caso do run3 |
-| run5 | lof | `{"n_neighbors": 20}` | 0.027 ± 0.007 | . | meio do caminho |
-| run6 | lof | `{"n_neighbors": 50}` | 0.044 ± 0.013 | . | vizinhança maior não ajudou |
-| run7 | ocsvm_sgd | `{"nu": 0.01}` | 0.056 ± 0.024 | . | fronteira linear não descreve o padrão |
-| run8 | ocsvm_sgd | `{"nu": 0.05}` | 0.077 ± 0.028 | . | mesmo caso do run7 |
-
-## Decomposição por regra no teste
-
-| Regra | Grupo | Precisão no topo | Prevalência | Lift |
+| Run | Modelo | Parâmetros | P@0,5% (média ± dp) | Decisão |
 |---|---|---|---|---|
-| valor no teto de dispensa | independente | 0.043 | 0.0007 | 62.8x |
-| fim de semana | independente | 0.098 | 0.0464 | 2.1x |
-| feriado nacional | independente | 0.004 | 0.0042 | 0.9x |
-| compras repetidas no dia | in-sample | 0.541 | 0.0510 | 10.6x |
-| saque alto | in-sample | 0.035 | 0.0211 | 1.7x |
-| fracionamento acima do teto | in-sample | 0.373 | 0.0053 | 70.3x |
+| run0 | baseline_zscore | `{}` | 0.261 ± 0.066 | piso de comparação |
+| run1 | isolation_forest | `{"n_estimators": 100, "max_samples": 256}` | 0.993 ± 0.010 | escolhido: melhor média na validação |
+| run2 | isolation_forest | `{"n_estimators": 300, "max_samples": 256}` | 0.990 ± 0.009 | escolhido |
+| run3 | isolation_forest | `{"n_estimators": 100, "max_samples": 2048}` | 0.929 ± 0.037 | amostra maior por árvore |
+| run4 | isolation_forest | `{"n_estimators": 300, "max_samples": 2048}` | 0.941 ± 0.028 | combinação mais pesada |
+| run5 | lof | `{"n_neighbors": 20}` | 0.226 ± 0.060 | vizinhança pequena |
+| run6 | lof | `{"n_neighbors": 50}` | 0.307 ± 0.069 | vizinhança maior |
+| run7 | ocsvm_sgd | `{"nu": 0.01}` | 0.095 ± 0.049 | fronteira linear, nu 1% |
+| run8 | ocsvm_sgd | `{"nu": 0.05}` | 0.124 ± 0.083 | fronteira linear, nu 5% |
 
-Topo sem nenhuma regra: 34.1%. AUC contra as regras independentes: 0.552. Valor financeiro no top 0,5%: 5.8%. Benford MAD: 0.0139 no topo contra 0.0040 na base.
+## Teste de reconstrução
 
-## Versão anterior
+Quanto cada regra de avaliação é derivável das features do modelo. AUC alta significa que concordar com a regra não é descoberta.
 
-A primeira versão usava dia da semana e fim de semana como features. Como fim de semana também é regra de avaliação, a precisão agregada de 0,945 media a si mesma: 93% do topo eram compras de sábado ou domingo e o número caía para 0,365 ao retirar essa regra. As colunas de calendário saíram, entraram features de grupo e as estatísticas de histórico passaram a ser calculadas apenas no treino.
+| Regra | AUC de reconstrução | Leitura |
+|---|---|---|
+| r1_teto | 0.421 | pouco derivável a partir das features |
+| r2_fim_de_semana | 0.766 | parcialmente derivável |
+| r3_fracionamento | 1.0 | reconstruível: a regra é praticamente uma função das features |
+| r4_saque_alto | 0.996 | reconstruível: a regra é praticamente uma função das features |
+| r5_frac_forte | 0.996 | reconstruível: a regra é praticamente uma função das features |
+
+## Baselines univariados no teste
+
+| Ordenado por | Precisão no topo |
+|---|---|
+| valor | 0.223 |
+| n_par_dia | 1.000 |
+| n_portador_dia | 0.459 |
+| valor_vs_media_orgao | 0.236 |
+
+Ordenar por `n_par_dia` satura a métrica agregada porque a regra de fracionamento é essa coluna. Por isso a precisão agregada não é usada como resultado principal.
+
+## Onde o modelo tem papel próprio
+
+As regras alcançam 9.6% do teste. Entre os 90.4% restantes, o topo do modelo tem valor mediano de R$ 492.47 contra R$ 550.00 do grupo, concentra 1.9% do dinheiro, tem desvio de Benford de 0.0712 contra 0.0283 e coincide em apenas 13% com uma ordenação por valor bruto.
+
+## Estabilidade entre sementes
+
+Precisão média 0.959 com desvio 0.028; sobreposição média do topo entre sementes 74% (mínima 63%).
+
+## Versões anteriores
+
+A primeira versão usava dia da semana e fim de semana como features, e como fim de semana também é regra de avaliação a precisão de 0,945 media a si mesma: 93% do topo eram compras de sábado. A segunda tirou o calendário, mas congelava o histórico no treino, o que fazia 43% do topo ser portador estreante. Esta versão conta o histórico as-of, corta por data de publicação da fatura, preserva compras repetidas no mesmo dia (que a deduplicação antiga apagava) e mede a derivabilidade de cada regra.
 
 Modelo em models/modelo_final_cpgf.joblib.

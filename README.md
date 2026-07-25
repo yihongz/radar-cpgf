@@ -1,27 +1,25 @@
 # Radar CPGF
 
-Painel de priorização de auditoria para os gastos do Cartão de Pagamento do Governo
-Federal (CPGF). Um modelo de detecção de anomalias aprende o padrão de compra dos órgãos
-e ordena as transações da mais atípica para a mais comum. São mais de 200 mil transações
-em dois anos de fatura; ninguém revisa isso na mão, então o painel aponta por onde começar.
+Priorização de auditoria para os gastos do Cartão de Pagamento do Governo Federal. Um
+modelo de detecção de anomalias ordena as transações da mais atípica para a mais comum,
+para responder uma pergunta operacional: se a capacidade de revisão é de 0,5% do volume,
+quais compras entram nessa fila?
 
-Ponto importante: transação atípica não é fraude. O sistema monta uma fila de prioridade
-para revisão humana, nada além disso.
+Transação atípica não é fraude. A saída é uma fila de prioridade para revisão humana.
 
 ## Dados
 
 Fonte oficial: [Portal da Transparência, CGU](https://portaldatransparencia.gov.br/download-de-dados/historico/cpgf),
-faturas mensais do CPGF. Acesso em 30/06/2026, período de mai/2023 a nov/2025 (extratos
-de 2024 e 2025).
+faturas mensais do CPGF. Acesso em 30/06/2026, extratos de 2024 e 2025.
 
-Os arquivos brutos somam perto de 80 MB e por isso não estão versionados. Para baixar:
+Os arquivos brutos somam perto de 80 MB e não estão versionados. Para baixar:
 
 ```
 python -m src.download 2024 2025
 ```
 
-O repositório inclui uma amostra pontuada com 30 mil transações (`data/sample/`), o
-suficiente para o painel funcionar sem nenhum download.
+O repositório inclui uma amostra pontuada (`data/sample/`), suficiente para o painel
+funcionar sem nenhum download.
 
 ## Como executar
 
@@ -32,92 +30,97 @@ pip install -r requirements.txt
 streamlit run app/app.py
 ```
 
-Para reproduzir a análise completa, baixe os dados (comando acima) e rode os notebooks
-na ordem: `01_eda`, `02_modelagem`, `03_interpretabilidade`.
+Para reproduzir a análise, baixe os dados e rode os notebooks na ordem: `01_eda`,
+`02_modelagem`, `03_interpretabilidade`.
 
 ## Estrutura
 
 ```
-app/            painel Streamlit (panorama, fila de auditoria, modelo e caso novo)
+app/            painel Streamlit (panorama, fila, métricas e análise de caso novo)
 data/sample/    amostra pontuada usada pelo painel
-models/         modelo final, histórico do treino e metadados
+models/         modelo final e metadados
 notebooks/      EDA, experimentos e explicabilidade SHAP
-src/            download, limpeza, regras de auditoria, modelos e SHAP
+src/            download, limpeza, regras, modelos, SHAP e teste de reconstrução
 ```
 
-## Como o resultado é medido
+## Como o resultado é avaliado
 
-Não existe rótulo público de fraude, então a avaliação usa seis regras clássicas de
-auditoria como referência. Elas nunca entram no treino e estão separadas em dois grupos,
-porque a distinção muda completamente a leitura dos números:
+Não existe rótulo público de fraude. Cinco regras clássicas de auditoria servem de
+referência e nunca entram no treino: valor logo abaixo do teto do cartão, compra em fim de
+semana, três ou mais compras no mesmo fornecedor no dia, saque de valor alto e grupo do dia
+somando acima do teto.
 
-**Independentes.** O modelo não recebe nenhuma coluna capaz de reconstruí-las, então a
-concordância do topo com elas é evidência de descoberta.
+O problema é que concordar com uma regra não significa nada se o modelo já enxerga a
+informação que a gera. Por isso o projeto mede isso antes de reportar qualquer resultado:
+um classificador supervisionado tenta prever cada regra a partir das mesmas variáveis do
+detector, e a AUC dessa tarefa diz o quanto a regra é derivável.
 
-| Regra | Precisão no topo 0,5% | Prevalência | Lift |
-|---|---|---|---|
-| Valor no teto de dispensa (R$ 7.200 a R$ 8.000) | 0,043 | 0,0007 | **62,8x** |
-| Fim de semana | 0,098 | 0,0464 | 2,1x |
-| Feriado nacional | 0,004 | 0,0042 | 0,9x |
+| Regra | AUC de reconstrução | Leitura |
+|---|---|---|
+| três ou mais compras no fornecedor no dia | 1,000 | é literalmente uma coluna do modelo |
+| saque de valor alto | 0,996 | quase inteiramente derivável |
+| grupo do dia somando acima do teto | 0,996 | quase inteiramente derivável |
+| compra em fim de semana | 0,766 | parcialmente derivável pelo perfil do órgão |
+| valor logo abaixo do teto do cartão | 0,421 | pouco derivável, mas com pouquíssimos casos |
 
-**In-sample.** Derivam das features de grupo e do indicador de saque. Mostram que o modelo
-usa o sinal que recebeu, e não valem como prova de descoberta.
+A conclusão honesta é que a precisão agregada contra essas regras **não serve como
+resultado do projeto**. Duas evidências sustentam isso: a maioria das regras é derivável,
+e ordenar as transações por uma única coluna já satura a métrica.
 
-| Regra | Precisão no topo 0,5% | Prevalência | Lift |
-|---|---|---|---|
-| Fracionamento acima do teto | 0,373 | 0,0053 | 70,3x |
-| Três ou mais compras no fornecedor no dia | 0,541 | 0,0510 | 10,6x |
-| Saque alto | 0,035 | 0,0211 | 1,7x |
-
-Além disso: **34% do topo não é explicado por nenhuma regra**, que é onde o modelo agrega
-valor sobre um filtro; o top 0,5% concentra 5,8% do valor financeiro; e a Lei de Benford,
-que não passa nem pelas features nem pelas regras, mostra desvio de 0,0139 no topo contra
-0,0040 na base.
-
-O destaque é a primeira linha: o modelo coloca compras coladas no teto de dispensa de
-licitação no topo da fila 63 vezes mais do que o acaso, **sem receber nenhuma informação
-sobre esse limite legal**.
-
-## Comparação de métodos
-
-Seleção por Precision@0,5% nas regras independentes, com cinco repetições de holdout
-dentro do treino. Registro completo em `experiments_log.md`.
-
-| Método | Precisão (validação) |
+| Critério de ordenação | Precisão no topo 0,5% |
 |---|---|
-| Baseline (z-score robusto no valor) | 0,089 ± 0,012 |
-| LOF (50 vizinhos) | 0,044 ± 0,013 |
-| One-Class SVM linear (nu 5%) | 0,077 ± 0,028 |
-| Isolation Forest (300 árvores, max_samples 256) | 0,108 ± 0,019 |
+| `n_par_dia` (contagem de compras no fornecedor no dia) | 1,000 |
+| `n_portador_dia` | 0,459 |
+| `valor_vs_media_orgao` | 0,236 |
+| valor bruto | 0,223 |
+| modelo (Isolation Forest) | 0,975 |
 
-A distância entre o melhor método e a baseline encolheu bastante depois da correção, o que
-é esperado: sem o atalho do calendário, a tarefa ficou genuinamente difícil. O ganho real
-do Isolation Forest aparece no que a validação agregada não mostra, ou seja, na detecção
-de fracionamento e nos achados fora de qualquer regra.
+Nenhum modelo supera uma ordenação que é a própria definição do alvo. Reportar 0,975 como
+conquista seria repetir, com outro nome, o erro descrito abaixo.
 
-## Correção de uma versão anterior
+## Onde o modelo tem papel próprio
 
-A primeira versão usava dia da semana e fim de semana como features. Como fim de semana
-também é uma das regras de avaliação, a métrica media a si mesma: 93% do topo eram compras
-de sábado ou domingo, a precisão agregada aparecia como 0,945 e caía para 0,365 assim que
-a regra saía da conta.
+As regras alcançam 9,6% do conjunto de teste, e para essa fatia um filtro basta. A pergunta
+sem atalho é como priorizar os **90,4% restantes**, e é aí que o resultado se sustenta:
 
-Três mudanças corrigiram o problema. As colunas de calendário saíram das features. Entraram
-features de grupo (tamanho, soma e intervalo das compras do mesmo portador no mesmo
-fornecedor no dia), que deram ao modelo o sinal do fracionamento: o padrão saiu de lift
-1,2x para 70x no topo. E as estatísticas de portador e órgão passaram a ser calculadas
-apenas no período de treino, porque antes vinham da base inteira e o treino enxergava o
-período de teste.
+- desvio de Benford de **0,071** no topo desse grupo, contra 0,028 no grupo inteiro;
+- **13%** de coincidência com uma simples ordenação por valor, ou seja, não é a lista das
+  compras mais caras;
+- concentração de valor acima da proporção da fila.
+
+## Correções aplicadas
+
+O projeto passou por três correções de método, todas depois de medições que mostraram
+resultados inflados.
+
+**Fim de semana era feature e regra ao mesmo tempo.** O modelo aprendia o calendário: 93%
+do topo eram compras de sábado e a precisão de 0,945 caía para 0,365 ao retirar aquela
+regra do cálculo. O calendário saiu das variáveis.
+
+**O histórico de portador vinha da base inteira.** Congelar as estatísticas no treino
+trocava um viés por outro, e 43% do topo passava a ser portador estreante. O histórico
+passou a ser contado as-of, apenas com o que já havia ocorrido antes de cada compra.
+
+**O corte de treino usava a data do fato.** Como a fatura sai um ou dois meses depois, 7%
+do treino vinha de publicações posteriores ao corte. O corte passou a ser por data de
+publicação e o último mês do teste foi descartado por estar incompleto.
+
+Duas decisões de dados vieram junto. A deduplicação antiga apagava 7.383 compras, e a
+verificação mostrou que 3.816 grupos de linhas idênticas aparecem num único extrato,
+contra apenas um grupo republicado entre faturas: eram compras reais, e várias delas o
+próprio padrão de repetição que o projeto procura. E transações cujo favorecido é "NAO SE
+APLICA" ou "SEM INFORMACAO", 16% da base, deixaram de formar grupo, porque agrupá-las
+juntava compras sem relação entre si.
 
 ## Limitações
 
-- Atípico não é fraude; a decisão final é de quem audita.
-- As métricas medem concordância com sinais de suspeita, não taxa real de fraude.
-- Três regras são in-sample por construção: mostram uso do sinal, não descoberta.
-- Treino cobre mai/2023 a jul/2025 e exige retreino conforme o padrão de gasto muda.
-- Modelo único para todos os órgãos: um órgão com padrão próprio legítimo pode ficar
-  sobre-representado no topo.
-- Transações sigilosas (23% do publicado) não têm data nem portador e ficam fora.
+- A avaliação por regra mede uso do sinal, não descoberta, e o teste de reconstrução deixa isso explícito.
+- A precisão agregada é saturada por ordenação univariada e não é usada como resultado.
+- A fila varia entre execuções: sementes diferentes concordam em cerca de 74% do topo.
+- Três órgãos concentram 74% do topo, então o modelo funciona em parte como classificador de órgão.
+- O escore só se aplica cerca de dois meses após o fato, porque depende da fatura publicada.
+- Transações sigilosas (23% do publicado) e compras abaixo de R$ 200 ficam fora.
+- Transação atípica não é fraude.
 
 ## Autor
 

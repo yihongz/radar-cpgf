@@ -1,8 +1,8 @@
 {
-  "criado_em": "2026-07-25T18:36:11",
+  "criado_em": "2026-07-25T19:03:59",
   "modelo": "isolation_forest",
   "params": {
-    "n_estimators": 300,
+    "n_estimators": 100,
     "max_samples": 256
   },
   "features": [
@@ -10,71 +10,108 @@
     "dia_do_mes",
     "is_saque",
     "n_par_dia",
-    "log_soma_par_dia",
-    "dias_desde_ultima_par",
+    "razao_valor_grupo",
+    "recencia_par",
     "n_portador_dia",
-    "log_n_trans_portador",
-    "log_valor_medio_portador",
-    "log_n_trans_orgao",
+    "log_n_hist_portador",
+    "log_media_hist_portador",
+    "log_n_hist_orgao",
     "log_valor_vs_media_orgao"
   ],
-  "corte_temporal": "2025-08-01",
+  "piso_materialidade": 200.0,
+  "limiar_saque": 1000.0,
   "k_rate": 0.005,
   "seed": 42,
-  "p95_saque": 1000.0,
-  "cv_precision_media": 0.108,
-  "cv_precision_std": 0.019,
-  "teste_precision_independente": 0.137,
-  "teste_acaso_independente": 0.047,
-  "teste_lift_independente": 2.9,
-  "teste_auc_independente": 0.552,
-  "teste_precision_in_sample": 0.612,
-  "teste_sem_regra": 0.341,
-  "pct_valor_topo": 5.8,
-  "benford_mad_topo": 0.0139,
-  "benford_mad_base": 0.004,
+  "n_treino": 81591,
+  "n_teste": 31317,
+  "cv_media": 0.993,
+  "cv_dp": 0.01,
+  "teste_precisao_agregada": 0.975,
+  "teste_acaso": 0.096,
+  "reconstrucao": {
+    "r1_teto": 0.421,
+    "r2_fim_de_semana": 0.766,
+    "r3_fracionamento": 1.0,
+    "r4_saque_alto": 0.996,
+    "r5_frac_forte": 0.996
+  },
   "decomposicao": [
     {
-      "regra": "valor no teto de dispensa",
-      "grupo": "independente",
-      "precisao_topo": 0.043,
-      "prevalencia": 0.0007,
-      "lift": 62.8
+      "regra": "valor logo abaixo do teto do cartão",
+      "precisao_topo": 0.0,
+      "prevalencia": 0.0008,
+      "lift": 0.0,
+      "auc_reconstrucao": 0.421
     },
     {
-      "regra": "fim de semana",
-      "grupo": "independente",
-      "precisao_topo": 0.098,
-      "prevalencia": 0.0464,
-      "lift": 2.1
+      "regra": "compra em fim de semana",
+      "precisao_topo": 0.051,
+      "prevalencia": 0.0469,
+      "lift": 1.1,
+      "auc_reconstrucao": 0.766
     },
     {
-      "regra": "feriado nacional",
-      "grupo": "independente",
-      "precisao_topo": 0.004,
-      "prevalencia": 0.0042,
-      "lift": 0.9
+      "regra": "três ou mais compras no fornecedor no dia",
+      "precisao_topo": 0.955,
+      "prevalencia": 0.0456,
+      "lift": 20.9,
+      "auc_reconstrucao": 1.0
     },
     {
-      "regra": "compras repetidas no dia",
-      "grupo": "in-sample",
-      "precisao_topo": 0.541,
-      "prevalencia": 0.051,
-      "lift": 10.6
+      "regra": "saque de valor alto",
+      "precisao_topo": 0.0,
+      "prevalencia": 0.0032,
+      "lift": 0.0,
+      "auc_reconstrucao": 0.996
     },
     {
-      "regra": "saque alto",
-      "grupo": "in-sample",
-      "precisao_topo": 0.035,
-      "prevalencia": 0.0211,
-      "lift": 1.7
-    },
-    {
-      "regra": "fracionamento acima do teto",
-      "grupo": "in-sample",
-      "precisao_topo": 0.373,
-      "prevalencia": 0.0053,
-      "lift": 70.3
+      "regra": "grupo do dia somando acima do teto",
+      "precisao_topo": 0.369,
+      "prevalencia": 0.0057,
+      "lift": 65.4,
+      "auc_reconstrucao": 0.996
     }
-  ]
+  ],
+  "baselines": [
+    {
+      "ordenado por": "valor",
+      "precisao_topo": 0.223,
+      "k": 157
+    },
+    {
+      "ordenado por": "n_par_dia",
+      "precisao_topo": 1.0,
+      "k": 157
+    },
+    {
+      "ordenado por": "n_portador_dia",
+      "precisao_topo": 0.459,
+      "k": 157
+    },
+    {
+      "ordenado por": "valor_vs_media_orgao",
+      "precisao_topo": 0.236,
+      "k": 157
+    }
+  ],
+  "estabilidade": {
+    "precisao_media": 0.959,
+    "precisao_dp": 0.028,
+    "sobreposicao_media": 0.736,
+    "sobreposicao_minima": 0.631
+  },
+  "sem_regra": {
+    "n": 28324,
+    "fracao_da_base": 0.904,
+    "k": 142,
+    "valor_mediano_topo": 492.47,
+    "valor_mediano_grupo": 550.0,
+    "concentracao_valor": 1.9,
+    "benford_topo": 0.0712,
+    "benford_grupo": 0.0283,
+    "sobreposicao_ordenar_por_valor": 0.134
+  },
+  "benford_topo_geral": 0.0395,
+  "benford_base": 0.0277,
+  "concentracao_top3_orgaos": 0.739
 }

@@ -20,9 +20,10 @@ RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ))
 
 from src.explain import criar_explicador, explicar
-from src.modeling import MODEL_FEATURES, anomaly_score, first_digit_dist, make_model_matrix
-from src.preprocess import add_features_basicas, add_features_grupo, aplicar_historico
-from src.rules import NOMES_LEGIVEIS, REGRAS_INDEPENDENTES, TODAS_AS_REGRAS
+from src.modeling import (MODEL_FEATURES, PISO_MATERIALIDADE, anomaly_score,
+                          first_digit_dist, make_model_matrix)
+from src.preprocess import add_features_basicas, add_features_grupo, add_historico_asof
+from src.rules import NOMES_LEGIVEIS, TODAS_AS_REGRAS
 
 AZUL = "#3a76c4"
 VERMELHO = "#d1493f"
@@ -61,20 +62,19 @@ def frases_do_alerta(linha, valores_shap, n=3):
             frases.append(f"realizada no **dia {int(linha['dia_do_mes'])}** do mês")
         elif f == "n_par_dia" and linha["n_par_dia"] > 1:
             frases.append(f"**{int(linha['n_par_dia'])} compras** no mesmo fornecedor no mesmo dia")
-        elif f == "log_soma_par_dia" and linha["n_par_dia"] > 1:
+        elif f == "razao_valor_grupo" and linha["n_par_dia"] > 1:
             frases.append(f"o conjunto do dia soma **{moeda(linha['soma_par_dia'])}** nesse fornecedor")
-        elif f == "dias_desde_ultima_par":
-            d = linha["dias_desde_ultima_par"]
-            frases.append("primeira compra registrada nesse fornecedor" if d >= 999
-                          else f"**{int(d)} dia(s)** desde a compra anterior no mesmo fornecedor")
+        elif f == "recencia_par" and linha["recencia_par"] > 0:
+            dias = int(round(1 / linha["recencia_par"] - 1))
+            frases.append(f"**{dias} dia(s)** desde a compra anterior no mesmo fornecedor")
         elif f == "n_portador_dia" and linha["n_portador_dia"] > 1:
             frases.append(f"o portador fez **{int(linha['n_portador_dia'])} compras** nesse dia")
-        elif f == "log_n_trans_portador":
-            frases.append(f"portador com **{int(linha['n_trans_portador'])} compras** no histórico")
-        elif f == "log_valor_medio_portador":
-            frases.append(f"ticket médio do portador de **{moeda(linha['valor_medio_portador'])}**")
-        elif f == "log_n_trans_orgao":
-            frases.append(f"órgão com **{int(linha['n_trans_orgao'])} compras** no histórico")
+        elif f == "log_n_hist_portador":
+            frases.append(f"portador com **{int(linha['n_hist_portador'])} compras** no histórico")
+        elif f == "log_media_hist_portador":
+            frases.append(f"ticket médio do portador de **{moeda(linha['media_hist_portador'])}**")
+        elif f == "log_n_hist_orgao":
+            frases.append(f"órgão com **{int(linha['n_hist_orgao'])} compras** no histórico")
         elif f == "log_valor_vs_media_orgao":
             frases.append(f"valor **{linha['valor_vs_media_orgao']:.1f}x a média** do próprio órgão")
     return frases
@@ -99,20 +99,19 @@ def carregar_base():
 def carregar_modelo():
     pipe = joblib.load(RAIZ / "models" / "modelo_final_cpgf.joblib")
     meta = json.loads((RAIZ / "models" / "modelo_final_metadata.json").read_text())
-    historico = joblib.load(RAIZ / "models" / "historico_treino.joblib")
-    return pipe, criar_explicador(pipe), meta, historico
+    return pipe, criar_explicador(pipe), meta
 
 
 @st.cache_data(show_spinner="Calculando importâncias globais...")
 def importancias_globais(n=2000):
     df, _ = carregar_base()
-    pipe, expl, _, _ = carregar_modelo()
+    pipe, expl, _ = carregar_modelo()
     exp = explicar(pipe, expl, df.sample(min(n, len(df)), random_state=42))
     return pd.Series(np.abs(exp.values).mean(axis=0), index=exp.feature_names).sort_values()
 
 
 df, base_completa = carregar_base()
-pipe, explicador, meta, historico = carregar_modelo()
+pipe, explicador, meta = carregar_modelo()
 
 st.title("Radar CPGF")
 st.markdown(
@@ -123,10 +122,10 @@ st.markdown(
 st.warning(
     "**Limitações. Leia antes de usar.**\n"
     "- Transação **atípica não é fraude**: o painel prioriza a investigação; a conclusão é sempre do auditor.\n"
-    "- O modelo **não vê o calendário**. Fim de semana e feriado continuam sendo filtros do auditor, "
-    "e servem aqui como verificação independente do ranking.\n"
-    "- Modelo treinado com dados de mai/2023 a jul/2025. Mudança de padrão pede novo treino.\n"
-    "- Transações sigilosas (23% do publicado) saem sem data e sem portador e ficam fora da análise."
+    "- Boa parte do topo geral são compras repetidas no mesmo fornecedor, padrão que um filtro "
+    "simples também encontra. O ganho do modelo está na aba de casos que **nenhuma regra alcança**.\n"
+    "- A fila muda entre execuções: sementes diferentes concordam em cerca de 74% do topo.\n"
+    "- Transações sigilosas (23% do publicado) e compras abaixo de R$ 200 ficam fora da análise."
 )
 
 with st.sidebar:
@@ -245,38 +244,55 @@ with tab2:
 
 # ---------------------------------------------------------------- modelo
 with tab3:
-    st.markdown("**O modelo em números, na linguagem de quem audita.**")
-    teto = next(r for r in meta["decomposicao"] if "teto" in r["regra"])
-    frac = next(r for r in meta["decomposicao"] if "acima do teto" in r["regra"])
+    st.markdown("**O modelo em números, sem esconder o que ele não faz.**")
+    sr = meta["sem_regra"]
     c1, c2, c3 = st.columns(3)
-    c1.metric("Compras coladas no teto de licitação", f"{teto['lift']:.0f}x mais no topo",
-              help="Compras entre R$ 7.200 e R$ 8.000 aparecem no topo da fila 63 vezes mais "
-                   "do que na base, e o modelo não recebe nenhuma informação sobre esse "
-                   "limite legal. É a evidência mais forte de que ele descobre padrão.")
-    c2.metric("Fracionamento acima do teto", f"{frac['lift']:.0f}x mais no topo",
-              help="Grupos de compras no mesmo fornecedor no mesmo dia que somados passam de "
-                   "R$ 8.000. O modelo recebe o tamanho e a soma do grupo, então aqui ele usa "
-                   "um sinal que demos, e não descobre sozinho.")
-    c3.metric("Achados fora de qualquer regra", f"{meta['teste_sem_regra']*100:.0f}%",
-              help="Fatia do topo que nenhuma regra de auditoria explicaria. É onde o "
-                   "modelo agrega valor além de um filtro.")
+    c1.metric("Transações que nenhuma regra alcança", f"{sr['fracao_da_base']*100:.0f}%",
+              help="Um filtro de regras resolve o resto. É aqui que priorizar de verdade importa, "
+                   "e é aqui que o modelo tem papel próprio.")
+    c2.metric("Desvio de Benford no topo desse grupo",
+              f"{sr['benford_topo']:.3f}",
+              help=f"Contra {sr['benford_grupo']:.3f} do grupo inteiro. Acima de 0,015 é a faixa "
+                   "que auditoria forense trata como suspeita.")
+    c3.metric("Coincidência com ordenar por valor", f"{sr['sobreposicao_ordenar_por_valor']*100:.0f}%",
+              help="O topo do modelo não é a lista das compras mais caras: a sobreposição é baixa.")
 
-    st.subheader("De onde vem o acerto, regra por regra")
+    st.subheader("O que cada regra mede, e o quanto o modelo já a enxerga")
     dec = pd.DataFrame(meta["decomposicao"])
-    fig = px.bar(dec.sort_values("lift"), x="lift", y="regra", orientation="h", color="grupo",
-                 color_discrete_map={"independente": AZUL, "in-sample": AREIA},
+    dec["derivável"] = dec["auc_reconstrucao"].map(
+        lambda a: "sim" if (a or 0) >= 0.80 else "pouco")
+    fig = px.bar(dec.sort_values("lift"), x="lift", y="regra", orientation="h",
+                 color="derivável", color_discrete_map={"sim": AREIA, "pouco": AZUL},
                  labels={"lift": "quantas vezes mais frequente no topo do que na base",
-                         "regra": "", "grupo": ""},
+                         "regra": "", "derivável": "o modelo enxerga a regra?"},
                  log_x=True)
     fig.add_vline(x=1, line_dash="dash", line_color=VERMELHO)
-    fig.update_layout(margin=dict(l=10, r=10, t=10, b=10), height=360,
-                      legend=dict(orientation="h", y=1.15))
+    fig.update_layout(margin=dict(l=10, r=10, t=10, b=10), height=340,
+                      legend=dict(orientation="h", y=1.18))
     st.plotly_chart(fig, use_container_width=True)
     st.caption(
-        "Em azul, as regras que o modelo não consegue enxergar: a concordância com elas é "
-        "evidência independente. Em areia, as regras ligadas às informações que o modelo "
-        "recebe, entre elas o fracionamento: mostram que ele usa o sinal que demos, e por "
-        "isso não valem como prova de descoberta. A tabela completa está em experiments_log.md."
+        "Antes de comemorar concordância com regra, é preciso saber se o modelo já tem a "
+        "informação que gera a regra. Treinamos um classificador para prever cada regra a "
+        "partir das mesmas variáveis do detector: as barras em areia são as regras que ele "
+        "reconstrói quase perfeitamente, então concordar com elas mostra uso do sinal, não "
+        "descoberta. A tabela completa está em experiments_log.md."
+    )
+
+    st.subheader("O piso honesto: e se ordenar por uma coluna só?")
+    base_uni = pd.DataFrame(meta["baselines"]).rename(
+        columns={"ordenado por": "critério", "precisao_topo": "precisão no topo"})
+    base_uni = pd.concat([base_uni[["critério", "precisão no topo"]],
+                          pd.DataFrame([{"critério": "modelo (Isolation Forest)",
+                                         "precisão no topo": meta["teste_precisao_agregada"]}])])
+    fig = px.bar(base_uni, x="precisão no topo", y="critério", orientation="h")
+    fig.update_traces(marker_color=[AZUL if c != "modelo (Isolation Forest)" else VERMELHO
+                                    for c in base_uni["critério"]])
+    fig.update_layout(margin=dict(l=10, r=10, t=10, b=10), height=280)
+    st.plotly_chart(fig, use_container_width=True)
+    st.caption(
+        "Ordenar pela contagem de compras no mesmo fornecedor no dia satura a métrica agregada, "
+        "porque a regra de fracionamento é exatamente essa coluna. Por isso a precisão agregada "
+        "não é apresentada como resultado do projeto."
     )
 
     st.subheader("O que pesa na decisão")
@@ -284,43 +300,23 @@ with tab3:
     fig = px.bar(imp, orientation="h",
                  labels={"value": "impacto médio no score (|SHAP|)", "index": ""})
     fig.update_traces(marker_color=AZUL, showlegend=False)
-    fig.update_layout(margin=dict(l=10, r=10, t=10, b=10), height=420)
+    fig.update_layout(margin=dict(l=10, r=10, t=10, b=10), height=400)
     st.plotly_chart(fig, use_container_width=True)
 
-    st.subheader("Validação independente: Lei de Benford")
-    topo = df[df["sinalizada"] == 1]
-    digitos = pd.DataFrame({
-        "dígito": list(range(1, 10)) * 2,
-        "frequência": np.concatenate([first_digit_dist(df["valor"].to_numpy()),
-                                      first_digit_dist(topo["valor"].to_numpy())]),
-        "conjunto": ["base completa"] * 9 + ["topo sinalizado"] * 9,
-    })
-    fig = px.bar(digitos, x="dígito", y="frequência", color="conjunto", barmode="group",
-                 color_discrete_map={"base completa": AZUL, "topo sinalizado": VERMELHO})
-    esperado = np.log10(1 + 1 / np.arange(1, 10))
-    fig.add_trace(go.Scatter(x=list(range(1, 10)), y=esperado, mode="lines+markers",
-                             name="esperado (Benford)", line=dict(color=CINZA, dash="dash"),
-                             marker=dict(symbol="diamond", size=8)))
-    fig.update_layout(margin=dict(l=10, r=10, t=10, b=10), height=360,
-                      legend=dict(orientation="h", y=1.12))
-    st.plotly_chart(fig, use_container_width=True)
-    st.caption(
-        "Em valores financeiros legítimos, o primeiro dígito costuma seguir a curva de Benford "
-        "(linha tracejada). A base completa acompanha a curva; o topo sinalizado desvia dela, "
-        "um indício que não passa nem pelas features nem pelas regras de suspeita."
-    )
-
-    with st.expander("Detalhes técnicos do modelo"):
+    with st.expander("Detalhes técnicos e estabilidade"):
+        est = meta["estabilidade"]
         st.markdown(
             f"- **Algoritmo:** Isolation Forest ({meta['params']['n_estimators']} árvores, "
-            f"max_samples={meta['params']['max_samples']}), comparado com baseline estatística, "
-            "LOF e One-Class SVM.\n"
-            f"- **Treino:** transações até {meta['corte_temporal']}; avaliação única no período seguinte.\n"
-            f"- **Métrica de seleção:** Precision@0,5% contra as regras independentes "
-            f"({meta['teste_precision_independente']:.3f} no teste, acaso "
-            f"{meta['teste_acaso_independente']:.3f}).\n"
-            "- **Calendário fora das features:** dia da semana e fim de semana eram feature e "
-            "regra de avaliação ao mesmo tempo, o que inflava a métrica. Foram removidos.\n"
+            f"max_samples={meta['params']['max_samples']}), escolhido entre nove configurações "
+            "de quatro famílias.\n"
+            f"- **Treino:** {meta['n_treino']:,} transações de faturas até 07/2025; teste com "
+            f"{meta['n_teste']:,} transações das faturas seguintes, encerrado em out/2025.\n"
+            f"- **Estabilidade:** com dez sementes, a precisão varia {est['precisao_dp']:.3f} e o "
+            f"topo coincide em {est['sobreposicao_media']*100:.0f}% em média "
+            f"(mínimo {est['sobreposicao_minima']*100:.0f}%).\n"
+            f"- **Concentração:** três órgãos respondem por "
+            f"{meta['concentracao_top3_orgaos']*100:.0f}% do topo.\n"
+            f"- **Piso de materialidade:** R$ {meta['piso_materialidade']:,.0f}.\n"
             "- **Código:** `src/` deste repositório; experimentos em `experiments_log.md`."
         )
 
@@ -363,11 +359,11 @@ with tab4:
             novos = None
 
         if novos is not None:
-            casos = aplicar_historico(add_features_grupo(add_features_basicas(
-                novos.assign(**{
-                    "DATA TRANSAÇÃO": pd.to_datetime(novos["DATA TRANSAÇÃO"], dayfirst=True, errors="coerce"),
-                    "VALOR TRANSAÇÃO": pd.to_numeric(novos["VALOR TRANSAÇÃO"], errors="coerce"),
-                }))), historico)
+            preparado = novos.assign(**{
+                "DATA TRANSAÇÃO": pd.to_datetime(novos["DATA TRANSAÇÃO"], dayfirst=True, errors="coerce"),
+                "VALOR TRANSAÇÃO": pd.to_numeric(novos["VALOR TRANSAÇÃO"], errors="coerce"),
+            })
+            casos = add_historico_asof(add_features_grupo(add_features_basicas(preparado)))
             casos = casos.dropna(subset=["valor", "DATA TRANSAÇÃO"])
 
             if len(casos) == 0:

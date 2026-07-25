@@ -9,12 +9,12 @@ ROTULOS = {
     "dia_do_mes": "Dia do mês",
     "is_saque": "Saque em dinheiro",
     "n_par_dia": "Compras no mesmo fornecedor no dia",
-    "log_soma_par_dia": "Soma gasta nesse fornecedor no dia (log)",
-    "dias_desde_ultima_par": "Dias desde a compra anterior no fornecedor",
+    "razao_valor_grupo": "Participação da compra no total do dia",
+    "recencia_par": "Proximidade da compra anterior no fornecedor",
     "n_portador_dia": "Compras do portador no dia",
-    "log_n_trans_portador": "Nº de compras do portador (log)",
-    "log_valor_medio_portador": "Ticket médio do portador (log)",
-    "log_n_trans_orgao": "Volume de compras do órgão (log)",
+    "log_n_hist_portador": "Histórico do portador (log)",
+    "log_media_hist_portador": "Ticket médio do portador (log)",
+    "log_n_hist_orgao": "Volume de compras do órgão (log)",
     "log_valor_vs_media_orgao": "Valor vs. média do órgão (log)",
 }
 
